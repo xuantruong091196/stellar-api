@@ -62,7 +62,28 @@ describe('TwitterAdapter.fetchForNiche', () => {
     expect(out[0].engagementCount).toBe(800 + 50 * 3 + 30); // 980
   });
 
-  it('a 4xx for one hashtag does not abort the niche fetch', async () => {
+  it('keeps earlier candidates and stops requests after a confirmed shutdown', async () => {
+    mockedFetch
+      .mockResolvedValueOnce(mockOk({ tweets: [{ id: 'early', text: 'early', likeCount: 600 }] }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ code: 'service_discontinued' }), { status: 410 }));
+    const adapter = new TwitterAdapter(makeConfig('test-key'));
+    const out = await adapter.fetchForNiche(makeNiche(['first', 'second', 'third']));
+    expect(out.map((t) => t.sourceId)).toEqual(['early']);
+    expect(await adapter.fetchForNiche(makeNiche(['later']))).toEqual([]);
+    expect(mockedFetch).toHaveBeenCalledTimes(2);
+  });
+
+  it('continues past unrelated and non-JSON 410 responses', async () => {
+    mockedFetch
+      .mockResolvedValueOnce(mockHttpError(410))
+      .mockResolvedValueOnce(new Response('Gone', { status: 410 }))
+      .mockResolvedValueOnce(mockOk({ tweets: [{ id: 'ok', text: 'fine', likeCount: 700 }] }));
+    const adapter = new TwitterAdapter(makeConfig('test-key'));
+    const out = await adapter.fetchForNiche(makeNiche(['first', 'second', 'third']));
+    expect(out.map((t) => t.sourceId)).toEqual(['ok']);
+  });
+
+  it('a 429 for one hashtag does not abort the niche fetch', async () => {
     mockedFetch
       .mockResolvedValueOnce(mockHttpError(429)) // first hashtag rate-limited
       .mockResolvedValueOnce(

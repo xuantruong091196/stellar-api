@@ -18,6 +18,7 @@ interface TwitterApiTweet {
 @Injectable()
 export class TwitterAdapter extends BaseTrendAdapter {
   readonly name = 'twitter';
+  private discontinued = false;
   private readonly apiKey: string | undefined;
   private readonly baseUrl = 'https://api.twitterapi.io';
 
@@ -28,7 +29,7 @@ export class TwitterAdapter extends BaseTrendAdapter {
   }
 
   async fetchForNiche(niche: NicheConfig): Promise<TrendCandidate[]> {
-    if (!this.apiKey) return [];
+    if (!this.apiKey || this.discontinued) return [];
     const out = await this.collectFromInputs(
       niche.twitterHashtags,
       (tag) => this.fetchForHashtag(tag, niche),
@@ -39,9 +40,18 @@ export class TwitterAdapter extends BaseTrendAdapter {
   }
 
   private async fetchForHashtag(tag: string, niche: NicheConfig): Promise<TrendCandidate[]> {
+    if (this.discontinued) return [];
     const url = `${this.baseUrl}/twitter/tweet/advanced_search?query=${encodeURIComponent(`#${tag} min_faves:500`)}&queryType=Top`;
     const res = await fetchWithTimeout(url, { headers: { 'x-api-key': this.apiKey! }, timeoutMs: 15_000 });
     if (!res.ok) {
+      if (res.status === 410) {
+        const error = (await res.json().catch(() => null)) as { code?: string } | null;
+        if (error?.code === 'service_discontinued') {
+          this.discontinued = true;
+          this.logger.warn('TwitterAPI.io discontinued service — disabling hashtag searches for this adapter');
+          return [];
+        }
+      }
       this.logger.warn(`Twitter ${tag}: HTTP ${res.status}`);
       return [];
     }
